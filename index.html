@@ -1679,6 +1679,47 @@ body::after{
 }
 #todos .cover-brand .row-icon .icon{display:block}
 
+/* Barra de busca e filtros que encolhe ao rolar Todos os projetos:
+   expandida no topo da secao, compacta durante a rolagem da lista,
+   com busca em uma linha e filtros em uma unica linha rolavel.
+   A altura e animada no script para a transicao ser suave. */
+.toolbar{
+  transition:border-radius .45s cubic-bezier(.22,1,.36,1),
+    background-color .4s ease,box-shadow .4s ease;
+}
+.count{
+  max-width:240px;
+  transition:opacity .25s ease,max-width .45s cubic-bezier(.22,1,.36,1);
+}
+.toolbar.is-compact{
+  padding:8px 10px;border-radius:14px;
+  background:rgba(10,10,10,.9);
+  box-shadow:0 16px 40px rgba(0,0,0,.55);
+}
+.toolbar.is-compact .toolbar-row{flex-wrap:nowrap;gap:8px}
+.toolbar.is-compact .search{flex:1 1 auto;max-width:none;min-width:0}
+.toolbar.is-compact .search input{min-height:38px;padding-top:7px;padding-bottom:7px}
+.toolbar.is-compact .count{
+  opacity:0;max-width:0;min-width:0;flex:0 1 0;margin:0;overflow:hidden;pointer-events:none;
+}
+.toolbar.is-compact .filters{
+  flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;
+  margin-top:8px;gap:6px;padding-bottom:1px;
+  scrollbar-width:none;-webkit-overflow-scrolling:touch;
+  overscroll-behavior-x:contain;
+}
+.toolbar.is-compact .filters::-webkit-scrollbar{display:none}
+.toolbar.is-compact .filter{
+  flex:0 0 auto;min-height:32px;padding:6px 12px;
+  font-size:.83rem;white-space:nowrap;
+}
+@media(max-width:680px){
+  .toolbar.is-compact{padding:8px}
+  .toolbar.is-compact .search input{min-height:44px;padding-top:9px;padding-bottom:9px}
+  .toolbar.is-compact .filters{margin-top:8px}
+  .toolbar.is-compact .filter{min-height:40px;padding:8px 13px;font-size:.86rem}
+}
+
 </style>
 </head>
 <body>
@@ -2230,6 +2271,111 @@ renderGrid();
     if(!ticking){ticking=true;window.requestAnimationFrame(update);}
   },{passive:true});
   update();
+})();
+/* barra de busca e filtros de Todos os projetos: encolhe ao rolar a lista,
+   volta ao tamanho normal no topo da secao ou ao rolar para cima */
+(function(){
+  var toolbar=document.querySelector("#todos .toolbar");
+  if(!toolbar||!filtersEl)return;
+  var reduced=window.matchMedia("(prefers-reduced-motion: reduce)");
+  /* marca a posicao natural da barra para saber quando ela ja esta fixa
+     e a pessoa rolou para dentro da lista */
+  var sentinel=document.createElement("div");
+  sentinel.setAttribute("aria-hidden","true");
+  sentinel.style.cssText="height:1px;margin-bottom:-1px;pointer-events:none";
+  toolbar.parentNode.insertBefore(sentinel,toolbar);
+
+  var past=false,lastY=window.scrollY||0,acc=0,cooldownUntil=0;
+  var pendingCompact=false,anim=null,animToken=0,ticking=false;
+
+  function isCompact(){return toolbar.classList.contains("is-compact")}
+  function searchFocused(){return document.activeElement===searchEl}
+  function scrollActiveFilter(){
+    var active=filtersEl.querySelector('[aria-pressed="true"]');
+    if(!active||!isCompact())return;
+    var fr=filtersEl.getBoundingClientRect(),ar=active.getBoundingClientRect();
+    var target=filtersEl.scrollLeft+(ar.left-fr.left)-(fr.width-ar.width)/2;
+    filtersEl.scrollTo({left:Math.max(0,target),behavior:reduced.matches?"auto":"smooth"});
+  }
+  function setCompact(on,immediate){
+    if(isCompact()===on){if(on)scrollActiveFilter();return}
+    var from=toolbar.getBoundingClientRect().height;
+    toolbar.classList.toggle("is-compact",on);
+    var to=toolbar.getBoundingClientRect().height;
+    acc=0;pendingCompact=false;
+    cooldownUntil=Date.now()+560;
+    if(on){window.requestAnimationFrame(scrollActiveFilter)}
+    else{filtersEl.scrollLeft=0}
+    if(immediate||reduced.matches||!toolbar.animate||Math.abs(from-to)<2)return;
+    var token=++animToken;
+    if(anim)anim.cancel();
+    toolbar.style.overflow="hidden";
+    anim=toolbar.animate(
+      [{height:from+"px"},{height:to+"px"}],
+      {duration:480,easing:"cubic-bezier(.22,1,.36,1)"}
+    );
+    if(filtersEl.animate){
+      filtersEl.animate(
+        [{opacity:.35,transform:"translateY("+(on?5:-5)+"px)"},
+         {opacity:1,transform:"translateY(0)"}],
+        {duration:420,easing:"ease-out"}
+      );
+    }
+    function done(){
+      if(token!==animToken)return;
+      toolbar.style.overflow="";anim=null;
+      if(on)scrollActiveFilter();
+    }
+    anim.onfinish=done;anim.oncancel=done;
+  }
+  function evaluate(immediate){
+    var y=window.scrollY||window.pageYOffset||0;
+    var dy=y-lastY;lastY=y;
+    var stickyTop=parseFloat(window.getComputedStyle(toolbar).top)||92;
+    var nowPast=sentinel.getBoundingClientRect().top<stickyTop-64;
+    if(!nowPast){
+      past=false;acc=0;pendingCompact=false;
+      setCompact(false,immediate);
+      return;
+    }
+    if(!past){
+      past=true;acc=0;
+      if(searchFocused())pendingCompact=true;
+      else setCompact(true,immediate);
+      return;
+    }
+    if(immediate||Date.now()<cooldownUntil){acc=0;return}
+    if(dy>0){
+      acc=acc>0?acc+dy:dy;
+      if(acc>90&&!isCompact()){
+        if(searchFocused()){pendingCompact=true;acc=0}
+        else setCompact(true);
+      }
+    }else if(dy<0){
+      acc=acc<0?acc+dy:dy;
+      if(acc<-150&&isCompact())setCompact(false);
+    }
+  }
+  window.addEventListener("scroll",function(){
+    if(!ticking){
+      ticking=true;
+      window.requestAnimationFrame(function(){ticking=false;evaluate(false)});
+    }
+  },{passive:true});
+  window.addEventListener("resize",function(){
+    lastY=window.scrollY||0;
+    evaluate(true);
+    if(isCompact())scrollActiveFilter();
+  });
+  searchEl.addEventListener("focusout",function(){
+    window.setTimeout(function(){
+      if(pendingCompact&&past&&!searchFocused())setCompact(true);
+    },250);
+  });
+  filtersEl.addEventListener("click",function(){
+    if(isCompact())window.requestAnimationFrame(scrollActiveFilter);
+  });
+  evaluate(true);
 })();
 /* busca pelo atalho da navegação */
 (function(){
